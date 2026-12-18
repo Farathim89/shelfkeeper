@@ -341,11 +341,16 @@ QCheckBox::indicator {{ border: 1px solid {p.muted}; background: {p.field}; bord
 QCheckBox::indicator:hover {{ border-color: {p.accent}; }}
 QCheckBox::indicator:checked {{ background: {p.accent}; border-color: {p.accent}; }}
 QCheckBox::indicator:disabled {{ border-color: {p.border}; }}
-QScrollBar:vertical {{ background: {p.panel}; width: 10px; }}
-QScrollBar:horizontal {{ background: {p.panel}; height: 10px; }}
-QScrollBar::handle {{ background: {p.border}; border-radius: 4px; min-height: 24px; min-width: 24px; }}
+QScrollBar:vertical {{ background: {p.panel}; width: 12px; margin: 0; border: none; }}
+QScrollBar:horizontal {{ background: {p.panel}; height: 12px; margin: 0; border: none; }}
+QScrollBar::handle:vertical {{ background: {_mix(p.text, p.panel, 0.3)}; border-radius: 4px; min-height: 28px;
+    margin: 2px; }}
+QScrollBar::handle:horizontal {{ background: {_mix(p.text, p.panel, 0.3)}; border-radius: 4px; min-width: 28px;
+    margin: 2px; }}
 QScrollBar::handle:hover {{ background: {p.accent_dark}; }}
-QScrollBar::add-line, QScrollBar::sub-line {{ height: 0; width: 0; }}
+QScrollBar::add-line, QScrollBar::sub-line {{ height: 0; width: 0; border: none; background: none; }}
+QScrollBar::add-page, QScrollBar::sub-page {{ background: none; }}
+QAbstractScrollArea::corner {{ background: {p.panel}; border: none; }}
 QSplitter::handle {{ background: {p.border}; }}
 QToolTip {{ background: {p.field}; color: {p.text}; border: 1px solid {p.accent_dark}; padding: 4px; }}
 

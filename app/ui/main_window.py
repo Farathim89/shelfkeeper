@@ -1854,7 +1854,38 @@ class MainWindow(QMainWindow):
         super().closeEvent(event)
 
 
+def _crash_log() -> None:
+    """The window has no console: errors and hard crashes go to <app data>\\logs\\crash.log instead of nowhere.
+    An error in a button / click handler is written there and the app goes on; a hard crash (Qt, a driver)
+    leaves Python's fault trace there."""
+    import faulthandler  # noqa: PLC0415
+    import threading  # noqa: PLC0415
+    import time  # noqa: PLC0415
+    import traceback  # noqa: PLC0415
+
+    from PySide6.QtCore import QtMsgType, qInstallMessageHandler  # noqa: PLC0415
+    try:
+        logs = load_folders().state / "logs"
+        logs.mkdir(parents=True, exist_ok=True)
+        fh = open(logs / "crash.log", "a", encoding="utf-8", buffering=1)  # noqa: SIM115 - open for the app's life
+    except OSError:
+        return
+    fh.write(f"\n=== {time.strftime('%Y-%m-%d %H:%M:%S')}  Shelfkeeper {__version__} started\n")
+    faulthandler.enable(file=fh, all_threads=True)
+
+    def hook(kind, value, tb) -> None:
+        fh.write(f"--- {time.strftime('%Y-%m-%d %H:%M:%S')} error:\n" + "".join(traceback.format_exception(kind, value, tb)))
+    sys.excepthook = hook
+    threading.excepthook = lambda a: hook(a.exc_type, a.exc_value, a.exc_traceback)
+
+    def qt_message(mode, context, message) -> None:
+        if mode in (QtMsgType.QtCriticalMsg, QtMsgType.QtFatalMsg):
+            fh.write(f"--- {time.strftime('%Y-%m-%d %H:%M:%S')} Qt: {message}\n")
+    qInstallMessageHandler(qt_message)
+
+
 def run() -> int:
+    _crash_log()
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
     app = QApplication(sys.argv)
     app.setApplicationName("Shelfkeeper")
