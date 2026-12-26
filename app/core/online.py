@@ -23,13 +23,14 @@ from ..providers.openlibrary import OpenLibrary
 from ..providers.storytel import Storytel
 from .metadata import GUESSED, strip_tags, update_status
 from .models import Book, BookType, Metadata
-from .text import fold
+from .text import fold, name_key
 
 log = logging.getLogger(__name__)
 MIN_COVER_WIDTH = 600  # px; smaller covers look blurry in Audiobookshelf
 _LN_SUFFIX_RE = re.compile(r"(?i)\s*\(?light novel\)?$")
 _SWEDISH_RE = re.compile(r"[åäöÅÄÖ]")
 LENGTH_TOLERANCE = 0.03
+SURE_LENGTH = 0.01  # the same recording is usually this close (credits cut); 1-3 % can be another reader's
 _VOLUME_MARK_RE = re.compile(r"(?i)\b(?:vol(?:ume)?\.?|book|part|tome)\s*\d+|\bv\d{1,3}\b|#\s*\d+")
 
 
@@ -44,6 +45,64 @@ def book_length(book: Book) -> float:
     """Total seconds of an audiobook (0 when unknown)."""
     from .m4b import duration  # noqa: PLC0415 - mutagen-only helper, avoids a cycle at import time
     return sum(duration(f) for f in book.files)
+
+
+def _one_reader_per_release(books: list[Book]) -> None:
+    """An old rip of the whole Belgariad: three volumes are 4-9 % longer than Audible's new recording, two only
+    2 %. One release, one reader: when 2+ volumes in the same folder are clearly not Audible's recording and
+    none is spot on, the nearly fitting ones aren't either - no narrator, ASIN (its chapters!) or year from it."""
+    from .consistency import series_key  # noqa: PLC0415
+    from .metadata import update_status  # noqa: PLC0415
+    groups: dict[tuple, list[tuple[Book, Candidate, float]]] = {}
+    for b in books:
+        if b.type is not BookType.AUDIO or not b.meta.series or not b.meta.title or b.folder is None:
+            continue
+        ours = book_length(b)
+        same = [c for c in b.candidates or [] if c.provider == "audible" and c.length
+                and series_key(c.meta.title or "") == series_key(b.meta.title)]
+        if ours and same:
+            c = min(same, key=lambda c: abs(c.length - ours))
+            groups.setdefault((b.folder.parent, fold(b.author or ""), series_key(b.meta.series)), []).append(
+                (b, c, abs(c.length - ours) / ours))
+    for vols in groups.values():
+        if sum(off > LENGTH_TOLERANCE for *_, off in vols) < 2 or any(off <= SURE_LENGTH for *_, off in vols):
+            continue
+        for b, c, off in vols:
+            if off > LENGTH_TOLERANCE:
+                continue
+            m, theirs = b.meta, {fold(n) for n in c.meta.narrators}
+            if b.sources.get("narrators") in ("audible", "ai") and theirs & {fold(n) for n in m.narrators}:
+                m.narrators = []
+                b.sources.pop("narrators", None)
+                note = f"another recording than Audible's (read by {', '.join(c.meta.narrators[:2])}), like its other volumes"
+                b.notes.append(note)
+            for name in ("asin", "year", "publisher"):
+                if b.sources.get(name) == "audible":
+                    setattr(m, name, None)
+                    b.sources.pop(name, None)
+            update_status(b)
+
+
+def _series_of_other_edition(book: Book) -> None:
+    """Audible has this very book by this author, only read by someone else (another length): its narrator and
+    ASIN are not ours, but the series and number belong to the book - 'The Shining Ones' is The Tamuli #2 in
+    every recording. Its cover too when the book has none (else it gets Google's thumbnail)."""
+    m = book.meta
+    if not m.title or not m.authors or book.sources.get("series") in ("manual", "sidecar", "tags"):
+        return
+    ours = {name_key(a) for a in m.authors}
+    hits = [c for c in book.candidates or [] if c.provider == "audible" and c.meta.series
+            and c.meta.series_index is not None and fold(c.meta.title) == fold(m.title)
+            and ours & {name_key(a) for a in c.meta.authors}]
+    if not hits or len({(fold(c.meta.series), c.meta.series_index) for c in hits}) > 1:
+        return
+    m.series, m.series_index, m.title = hits[0].meta.series, hits[0].meta.series_index, hits[0].meta.title
+    if not m.cover_url and hits[0].meta.cover_url:
+        m.cover_url = hits[0].meta.cover_url
+        book.sources["cover_url"] = "audible"
+    for name in ("series", "series_index", "title"):
+        if book.sources.get(name) != "manual":
+            book.sources[name] = "audible"
 
 
 def _best_first(cands: list[Candidate]) -> list[Candidate]:
@@ -258,8 +317,10 @@ class OnlineLookup:
         self.rules.apply(books)  # your own fixes win over the shops
         self._series_as_in_abs(books)
         self._numbers_from_series_lists(books)
+        _one_reader_per_release(books)
         if self.ai is not None and not cancelled():
             self.ai.run(books, cancelled=cancelled)  # only the books still unsure
+            _one_reader_per_release(books)
             self.rules.apply(books)  # and your fixes still win over the AI's spelling
             for b in books:  # 'Yuka Tachibana, 橘 由華' - the English name is enough
                 latin = [a for a in b.meta.authors if not _CJK_NAME_RE.search(a)]
@@ -364,6 +425,7 @@ class OnlineLookup:
                 apply_candidate(book, ranked[0])
                 return
         book.candidates = _best_first(found)[:10]
+        _series_of_other_edition(book)
         self.fill_gaps(book, [s for s in (self.itunes, self.google) if s])  # no shop match: at least fill gaps
         # a shop has this exact title, but by someone else: our "author" may be the narrator
         same_title = [c for c in book.candidates if title_score(book.meta.title, c) >= AUTO_TITLE and c.meta.authors
@@ -806,7 +868,7 @@ def apply_candidate(book: Book, cand: Candidate) -> None:
     if cand.provider == "anilist":
         apply_anilist(book, cand)
         return
-    had_volume = bool(_VOLUME_MARK_RE.search(book.meta.title or ""))
+    had_volume = bool(_VOLUME_MARK_RE.search(book.meta.title or "")) and not _numbers_the_series(book, cand)
     own_subtitle = book.meta.subtitle
     book.override(cand.meta, cand.provider)
     m = book.meta
@@ -823,6 +885,16 @@ def apply_candidate(book: Book, cand: Candidate) -> None:
         m.title = f"{m.title}, Vol. {m.series_index:g}"
     strip_tags(book)  # the shop's '(A Deck Building LitRPG)' / '(Light Novel)'
     update_status(book)
+
+
+def _numbers_the_series(book: Book, cand: Candidate) -> bool:
+    """'The Diamond Throne: The Elenium, Book 1' = the shop's 'The Diamond Throne', The Elenium #1: the number
+    is the series', the title has none to keep ('The Diamond Throne, Vol. 1')."""
+    from ..readers.names import split_series_from_title  # noqa: PLC0415
+    from .consistency import series_key  # noqa: PLC0415
+    split = split_series_from_title(book.meta.title or "")
+    return bool(split and cand.meta.series and series_key(split[1]) == series_key(cand.meta.series)
+                and fold(split[0]) == fold(cand.meta.title) and series_key(split[0]) != series_key(split[1]))
 
 
 def _starts_series(title: str, series: str | None) -> bool:

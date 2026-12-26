@@ -410,7 +410,11 @@ def strip_tags(book: Book) -> None:
     if m.series and m.title and book.sources.get("series") != "manual" \
             and (parts := re.split(r"\s*[:：]\s*", m.title, maxsplit=1)) and len(parts) == 2 \
             and fold(parts[1]).startswith(fold(m.series)) and len(fold(parts[0])) >= 3 \
-            and not re.search(r"(?i)\bvol(?:ume)?\.?\s*\d", parts[0]):  # not 'Vampire Hunter D, Vol. 01: Vampire...'
+            and not re.search(r"(?i)\bvol(?:ume)?\.?\s*\d", parts[0]) \
+            and not (re.search(r"(?i),?\s+book\s*[\d.]+$", parts[1])
+                     and fold(re.sub(r"(?i),?\s+book\s*[\d.]+$", "", parts[1])) == fold(m.series)):
+        # (not 'Vampire Hunter D, Vol. 01: Vampire...', nor a novel's own title with its series behind it:
+        # 'The Diamond Throne: The Elenium, Book 1')
         # Audible: series 'What Do You Mean I'm the Strongest?...', title 'I Parry Everything: What Do You
         # Mean I'm the Strongest?..., Volume 1' - the series is the whole name
         m.series = f"{parts[0].strip()}: {m.series}"
@@ -421,7 +425,8 @@ def strip_tags(book: Book) -> None:
         m.series, m.series_index = None, None
     if m.title and m.series_index is not None and m.subtitle and not re.search(r"\d", m.title) \
             and not (m.series and fold(m.title).startswith(fold(m.series)) and fold(m.title) != fold(m.series)) \
-            and not (m.series and re.fullmatch(re.escape(m.series) + r",\s*(?:book|vol(?:ume)?\.?)\s*[\d.]+",
+            and not (m.series and re.fullmatch(r"(?:the\s+)?" + re.escape(re.sub(r"(?i)^the\s+", "", m.series))
+                                               + r",\s*(?:book|vol(?:ume)?\.?)\s*[\d.]+",
                                                m.subtitle.strip(), re.I)) \
             and (hit := _SUBTITLE_VOLUME_RE.search(m.subtitle)) and float(hit.group(1)) == m.series_index:
         # Audible: title 'Peddler in Another World', subtitle '... Whenever I Want! Volume 2' - every

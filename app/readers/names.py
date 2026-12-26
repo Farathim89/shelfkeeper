@@ -83,7 +83,10 @@ def parse_name(text: str, book_type: BookType) -> Metadata:
     for pattern in _BOOK_PATTERNS:
         if m := pattern.match(s):
             g = m.groupdict()
-            meta.title = clean_title(g.get("title"))
+            if _NUMBER_WORD_RE.match(g.get("series") or ""):
+                # 'The Elenium\\Book 1 - The Diamond Throne': 'Book' only counts, the series is the folder above
+                g["series"] = None
+            meta.title = clean_title(re.sub(r"^\(([^()]+)\)$", r"\1", (g.get("title") or "").strip()))  # 'Book 2 (Title)'
             meta.authors = split_people(g.get("author"))
             meta.series = clean_title(g.get("series"))
             meta.series_index = parse_index(g.get("idx"))
@@ -91,6 +94,9 @@ def parse_name(text: str, book_type: BookType) -> Metadata:
     meta.title = clean_title(s)
     return meta
 
+
+# a word that numbers a volume - never a series' name
+_NUMBER_WORD_RE = re.compile(r"(?i)^(?:book|bk|vol(?:ume)?|part|no|nr|number|bok|band|del|tome|tomo|buch|libro|livre)\.?$")
 
 _SERIES_DASH_VOLUME_RE = re.compile(
     r"(?i)^(?P<series>.+?)\s+[-–—]\s+(?:vol(?:ume)?\.?|book|tome)\s*(?P<idx>\d+(?:\.\d+)?)"

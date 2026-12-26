@@ -915,6 +915,7 @@ class MainWindow(QMainWindow):
 
         self.table = QTableView()
         self.table.setModel(self.proxy)
+        self.model.ticked.connect(self._update_counts)
         self.table.setSortingEnabled(True)
         self.table.sortByColumn(COL_AUTHOR, Qt.AscendingOrder)
         self.table.setSelectionBehavior(QAbstractItemView.SelectRows)

@@ -10,7 +10,7 @@ import mutagen
 from mutagen.id3 import ID3
 
 from ..core.models import Metadata
-from ..core.text import clean_title, parse_index, parse_year, same_text, split_people
+from ..core.text import clean_title, fold, parse_index, parse_year, same_text, split_people
 
 log = logging.getLogger(__name__)
 
@@ -36,6 +36,11 @@ KEYS = {
 # Per-track titles that say nothing about the book.
 _TRACK_TITLE_RE = re.compile(r"^(?:chapter|track|part|disc|cd|kapitel)?\s*\d+\b", re.I)
 
+# A tagger's stand-in for an empty field: 'no Title', 'Unknown Artist'.
+_EMPTY_TAG_RE = re.compile(r"(?i)^(?:(?:no|unknown|untitled)[ _-](?:title|artist|album|author|name)|untitled|unknown)$")
+# A release group's signature ('NYC.HarDCorE') - not 'J.K.Rowling'.
+_HANDLE_RE = re.compile(r"^\w{3,}\.\w{3,}$")
+
 
 @lru_cache(maxsize=8192)
 def read_tags(path: Path) -> dict[str, str]:
@@ -49,7 +54,7 @@ def read_tags(path: Path) -> dict[str, str]:
                 value = _text(tags.get(key))
             except (KeyError, ValueError, TypeError):
                 value = None
-            if value:
+            if value and not _EMPTY_TAG_RE.match(value):
                 out[name] = value
                 break
     return out
@@ -64,6 +69,11 @@ def read_audiobook(files: list[Path]) -> Metadata:
     tags = next((t for t in map(read_tags, files) if t), {})
     if not tags:
         return Metadata()
+    if len(files) > 1 and not tags.get("album"):  # 'Polgara the Sorceress' only on files 4-6 of 20
+        if album := next((a for f in files[1:] if (a := read_tags(f).get("album"))), None):
+            tags = tags | {"album": album}
+    if _signed_by_a_ripper(tags, files[0]):
+        tags = {k: v for k, v in tags.items() if k not in ("albumartist", "composer")}
     multi = len(files) > 1
     title = tags.get("title")
     if multi or not title or _TRACK_TITLE_RE.match(title):
@@ -82,6 +92,20 @@ def read_audiobook(files: list[Path]) -> Metadata:
         year=parse_year(tags.get("date")),
         asin=tags.get("asin"),
     )
+
+
+def _signed_by_a_ripper(tags: dict[str, str], path: Path) -> bool:
+    """The release group as album artist AND composer ('NYC.HarDCorE'), the author only as the artist - or
+    nowhere in the tags. Believed when no folder or file is called that, and the artist is there instead (or
+    the name can't be a person's)."""
+    name = tags.get("albumartist")
+    if not name or not same_text(name, tags.get("composer")) or same_text(name, tags.get("artist")):
+        return False
+    where = fold(" ".join(path.parts[-6:]))
+    if fold(name) in where:
+        return False
+    artist = split_people(tags.get("artist"))
+    return bool(artist and fold(artist[0]) in where) or bool(_HANDLE_RE.match(name))
 
 
 def load_tags(path: Path):

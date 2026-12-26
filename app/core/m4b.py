@@ -96,12 +96,23 @@ def chapters_from_files(files: list[Path], durations: list[float]) -> list[Chapt
     for f in files:
         title = read_tags(f).get("title")
         names.append(title if title and not _NUMBER_ONLY_RE.match(title) else f.stem)
-    names = tidy_chapter_names(names)
+    if len(files) > 1 and len(set(names)) == 1:
+        names = [f.stem for f in files]  # every part is called 'Malloreon 1' or 'Domes of Fire': the book, no chapter
+    names = _in_order(tidy_chapter_names(names))
     chapters, t = [], 0.0
     for name, d in zip(names, durations):
         chapters.append(Chapter(t, t + d, name))
         t += d
     return chapters
+
+
+def _in_order(names: list[str]) -> list[str]:
+    """'Chapter 7, 1, 2 ... 6, 10' - the parts are in the files' order, their title tags were numbered wrong; or
+    'Chapter 1' on every part: counted anew."""
+    numbers = [re.fullmatch(r"Chapter (\d+)", n) for n in names]
+    if not all(numbers) or all(int(a[1]) < int(b[1]) for a, b in zip(numbers, numbers[1:])):
+        return names
+    return [f"Chapter {i}" for i in range(1, len(names) + 1)]
 
 
 def tidy_chapter_names(names: list[str]) -> list[str]:
@@ -421,12 +432,24 @@ def ffmetadata(chapters: list[Chapter], title: str | None) -> str:
     return "\n".join(lines) + "\n"
 
 
-def pick_bitrate(files: list[Path]) -> str:
-    """The source's bitrate (AAC sounds at least as good as mp3 at the same rate), 32k..128k."""
+def _info(path: Path, name: str) -> int:
     try:
-        kbps = (mutagen.File(files[0]).info.bitrate or 0) // 1000
-    except Exception:  # noqa: BLE001
-        kbps = 0
+        return int(getattr(mutagen.File(path).info, name, 0) or 0)
+    except Exception:  # noqa: BLE001 - a file mutagen can't read
+        return 0
+
+
+def _mixed_rate(files: list[Path]) -> list[str]:
+    """ffmpeg takes the first file's sample rate for the whole book: a 11 kHz first part would cut the 22 kHz
+    ones down to its level. The parts differ: the highest one (never above 48 kHz, AAC's usual top)."""
+    rates = {r for f in files if (r := _info(f, "sample_rate"))}
+    return ["-ar", str(min(max(rates), 48000))] if len(rates) > 1 else []
+
+
+def pick_bitrate(files: list[Path]) -> str:
+    """The source's bitrate (AAC sounds at least as good as mp3 at the same rate), 32k..128k. Parts of different
+    quality (16 and 32 kbps in one book): the best one's."""
+    kbps = max((_info(f, "bitrate") for f in files), default=0) // 1000
     if not kbps:
         return "64k"
     return f"{next((s for s in (32, 48, 64, 96, 128) if kbps <= s + 4), 128)}k"
@@ -482,7 +505,8 @@ def _run_ffmpeg(files, out, chapters, title, total, encode, on_progress=None, ca
         cmd = [exe, "-hide_banner", "-nostdin", "-y", "-f", "concat", "-safe", "0", "-i", str(listing),
                "-i", str(meta), "-map", "0:a", "-map_metadata", "1", "-map_chapters", "1"]
         # AAC 'fast' coder: ~2.4x faster than the default, no audible difference for speech at these bitrates
-        cmd += ["-c:a", "aac", "-aac_coder", "fast", "-b:a", pick_bitrate(files)] if encode else ["-c", "copy"]
+        cmd += ["-c:a", "aac", "-aac_coder", "fast", "-b:a", pick_bitrate(files), *_mixed_rate(files)] if encode \
+            else ["-c", "copy"]
         cmd += ["-movflags", "+faststart", "-f", "mp4", "-progress", "pipe:1", "-loglevel", "error", str(tmp_out)]
         proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
                                 encoding="utf-8", errors="replace", creationflags=_NO_WINDOW)

@@ -4,7 +4,7 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
-from PySide6.QtCore import QAbstractTableModel, QModelIndex, QSortFilterProxyModel, Qt
+from PySide6.QtCore import QAbstractTableModel, QModelIndex, QSortFilterProxyModel, Qt, Signal
 
 from ..config import Folders
 from ..core.models import Book, BookType
@@ -44,6 +44,8 @@ def state_of(book: Book, plan: Plan | None, done: set[Book], skipped: set[Book] 
 
 
 class BookModel(QAbstractTableModel):
+    ticked = Signal()  # a box in the table was clicked: the 'N ticked' texts follow
+
     def __init__(self, folders: Folders):
         super().__init__()
         self.folders = folders
@@ -144,6 +146,7 @@ class BookModel(QAbstractTableModel):
         if role == Qt.CheckStateRole and index.column() == COL_CHECK:
             book = self.books[index.row()]
             self.set_checked([book], Qt.CheckState(value) == Qt.Checked)
+            self.ticked.emit()
             return True
         return False
 
