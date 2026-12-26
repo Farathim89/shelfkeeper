@@ -320,6 +320,12 @@ class SettingsDialog(QDialog):
         self.google_key.setToolTip("Without a key Google often answers 'too many requests'")
         self.google_key.setEchoMode(QLineEdit.PasswordEchoOnEdit)
         form.addRow("Google key", self.google_key)
+        self.listen = QCheckBox("Listen for the narrator when no shop lists one")
+        self.listen.setChecked(folders.listen_narrators)
+        self.listen.setToolTip("Hears 'narrated by...' in the first or last 100 seconds of a book, on this PC (English "
+                               "books, about 5-15 s each).\nNeeds a speech model (148 MB, asked for once) and the "
+                               "full build of ffmpeg 8 or newer.")
+        form.addRow("Narrators", self.listen)
         self.use_mangadex = QCheckBox("MangaDex volume covers")
         self.use_mangadex.setChecked(folders.use_mangadex)
         form.addRow("Manga", self.use_mangadex)
@@ -340,7 +346,7 @@ class SettingsDialog(QDialog):
         self.abs_key.setPlaceholderText("ABS: Settings > API Keys")
         self.abs_key.setToolTip("Only for Tools > Sort collections")
         form.addRow("ABS API key", self.abs_key)
-        tabs.addTab(two_columns(form, [0, 1, 2, 3, 4, 5, 6], ("Sources", "Manga && Audiobookshelf")), "Online")
+        tabs.addTab(two_columns(form, [0, 1, 2, 3, 4, 5, 6, 7], ("Sources", "Manga && Audiobookshelf")), "Online")
         tabs.addTab(self._ai_tab(folders), "AI")
 
         box = QWidget()
@@ -526,6 +532,7 @@ class SettingsDialog(QDialog):
         self.folders.use_google_books = self.use_google.isChecked()
         self.folders.use_openlibrary = self.use_openlib.isChecked()
         self.folders.google_books_key = self.google_key.text().strip()
+        self.folders.listen_narrators = self.listen.isChecked()
         self.folders.use_mangadex = self.use_mangadex.isChecked()
         self.folders.fandom_wikis = self.fandom.toPlainText().strip()
         self.folders.fandom_auto = self.fandom_auto.isChecked()

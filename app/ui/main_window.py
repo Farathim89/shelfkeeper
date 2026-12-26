@@ -860,6 +860,27 @@ class MainWindow(QMainWindow):
             self, "ffmpeg", f"ffmpeg is ready ({folder}).\nYou can use MP3 → M4B and the xHE-AAC fix now."),
             "Downloading ffmpeg…")
 
+    def _speech_ready(self) -> None:
+        """'Listen for the narrator' was just saved: its speech model, and an ffmpeg that can listen."""
+        from ..core import listen  # noqa: PLC0415
+        if not self.folders.listen_narrators:
+            return
+        if not listen.can_listen(m4b.ffmpeg()):
+            QMessageBox.information(
+                self, "Listen for the narrator", "Your ffmpeg can't recognise speech, so narrators won't be listened for "
+                "yet.\n\nIt takes the full build of ffmpeg 8 or newer: gyan.dev/ffmpeg/builds, or in a terminal:\n"
+                "winget install Gyan.FFmpeg\n\nAn ffmpeg folder next to Shelfkeeper.exe is used first.")
+            return
+        if listen.model_ready() or QMessageBox.question(
+                self, "Listen for the narrator", f"This needs a speech model ({listen.MODEL}, {listen.MODEL_MB} MB).\n\n"
+                "Download it now? From whisper.cpp's page on huggingface.co, checked against its published checksum, "
+                f"saved in\n{listen.SPEECH_DIR}") != QMessageBox.Yes:
+            return
+        self._run(lambda w: listen.download_model(
+            lambda done, total: w.report(done // 1_048_576, max(total // 1_048_576, 1), "MB"), w.cancelled),
+            lambda _: self.statusBar().showMessage("Speech model ready - Look up online listens for missing narrators.", 8000),
+            "Downloading the speech model…")
+
     def m4b_in_library(self) -> None:
         if not self._have_ffmpeg():
             return
@@ -1819,6 +1840,7 @@ class MainWindow(QMainWindow):
         if accepted:
             self.processed = Processed(self.folders.state / "processed.txt")
             self._lookup = None
+            self._speech_ready()
             self.mode.blockSignals(True)
             self.mode.setCurrentIndex(1 if self.folders.move_originals else 0)
             self.mode.blockSignals(False)

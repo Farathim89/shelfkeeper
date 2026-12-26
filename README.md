@@ -23,6 +23,8 @@ Sorted\Books\Light Novels\...   Sorted\Books\EBooks\...   Sorted\Books\Comics\..
 - **Looks books up online** - Audible, Storytel, AniList (manga & light novels), Apple Books, Google Books,
   Open Library, MangaDex covers and Fandom wikis for volume titles. Only exact, confident matches are applied;
   everything else waits for you ("Check").
+- **Listens for the narrator** (optional) - when no shop lists one, it hears "narrated by..." in the recording itself,
+  on your own PC (English books; needs the full build of ffmpeg 8+ and a 148 MB speech model).
 - **Sorts safely** - copy or move, never overwrites, every run can be undone from History, and your real
   library folders are protected (the app never writes there).
 - **Knows the difference** between manga, comics, light novels and ebooks, keeps a series under one author,

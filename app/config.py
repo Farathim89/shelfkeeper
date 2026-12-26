@@ -43,6 +43,7 @@ class Folders:
     use_google_books: bool = True
     use_openlibrary: bool = True
     google_books_key: str = ""    # optional; without it Google often answers "too many requests"
+    listen_narrators: bool = False  # no narrator anywhere: listen to the book's opening (core.listen)
     use_mangadex: bool = True     # official volume covers for manga
     abs_url: str = ""             # your Audiobookshelf, e.g. http://localhost:13378/audiobookshelf (Tools > Sort collections)
     abs_api_key: str = ""         # ABS: Settings > API Keys (or Users > your user > API token)

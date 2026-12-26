@@ -558,7 +558,7 @@ class OnlineLookup:
     def fill_narrators(self, book: Book) -> None:
         """No narrator after the lookup (a new release, an incomplete shop page): who reads the other
         volumes of the series in your library, else the other Audible stores (same ASIN) and Storytel
-        (same title and author). Only the narrator is taken."""
+        (same title and author), else (when switched on) the book's own opening words. Only the narrator is taken."""
         m = book.meta
         if book.type is not BookType.AUDIO or m.narrators:
             return
@@ -596,9 +596,43 @@ class OnlineLookup:
         if found:
             m.narrators = list(found)
             book.sources["narrators"] = source
-        else:
+        elif not self._listen(book):
             book.notes = [n for n in book.notes if not n.startswith("narrator not listed")]
             book.notes.append("narrator not listed anywhere (Audible, Storytel) - add it with Edit if you know it")
+
+    def _listen(self, book: Book) -> bool:
+        """'...narrated by Eric Sandvold': the narrator from the recording itself (core.listen)."""
+        from . import listen, m4b  # noqa: PLC0415
+        if not self.folders.listen_narrators or not book.files or norm_language(book.meta.language) not in ("", "english"):
+            return False
+        ffmpeg = m4b.ffmpeg()
+        if not listen.model_ready() or not listen.can_listen(ffmpeg):
+            return False
+        theirs: list[str] = []  # who reads this author's other books
+
+        def search(**what) -> list[Candidate]:
+            try:
+                return self.audible.search(**what)
+            except OSError:
+                return []
+
+        def exists(name: str) -> str | None:
+            return next((n for c in search(narrator=name) for n in c.meta.narrators if fold(n) == fold(name)), None)
+        if book.author:
+            theirs = [n for c in search(author=book.author) if fold(book.author) in {fold(a) for a in c.meta.authors}
+                      for n in c.meta.narrators]
+        library = [n for b in self.abs_index.books for n in b.narrators] if self.abs_index else []
+        heard = listen.heard_narrators(ffmpeg, book.files, book.meta.authors, theirs + library, exists)
+        if heard is None:
+            return False
+        book.meta.narrators, book.sources["narrators"] = heard.names, "heard"
+        note = f"narrator heard in the recording: '{', '.join(heard.heard)}'"
+        if not heard.sure:
+            note += " - spelled by ear, check it with Edit"
+        elif [fold(n) for n in heard.names] != [fold(n) for n in heard.heard]:
+            note += f" - taken as {', '.join(heard.names)}"
+        book.notes = [n for n in book.notes if not n.startswith(("narrator not listed", "narrator heard"))] + [note]
+        return True
 
     def _audible(self, book: Book) -> list[Candidate]:
         """Try the ASIN, then a few searches from narrow to broad; stop at the first sure match."""
