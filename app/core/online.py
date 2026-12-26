@@ -870,7 +870,9 @@ def apply_candidate(book: Book, cand: Candidate) -> None:
         return
     had_volume = bool(_VOLUME_MARK_RE.search(book.meta.title or "")) and not _numbers_the_series(book, cand)
     own_subtitle = book.meta.subtitle
+    own = book.author if book.sources.get("authors") in GUESSED else None  # the folder says it
     book.override(cand.meta, cand.provider)
+    _own_author_first(book, own)
     m = book.meta
     if own_subtitle:
         # Audible's 'Legend of the Galactic Heroes, Vol. 3' carries volume 1's subtitle 'Dawn': the book's
@@ -1197,12 +1199,23 @@ def _same_kind_per_series(books: list[Book]) -> None:
                 b.light_novel = True
 
 
+def _own_author_first(book: Book, own: str | None) -> None:
+    """The shop's 'Leigh Eddings, David Eddings' in your folder 'David Eddings': he stays the first, the book
+    goes to his folder with the others."""
+    authors = book.meta.authors
+    mine = next((a for a in authors if own and name_key(a) == name_key(own)), None)
+    if mine and authors[0] != mine:
+        book.meta.authors = [mine] + [a for a in authors if a != mine]
+
+
 def apply_fill(book: Book, cand: Candidate) -> None:
     """A gap filler's sure match: empty fields only; a guessed title/author becomes confirmed."""
     m = cand.meta
     confirm = {f: getattr(m, f) for f in ("title", "authors") if book.sources.get(f) in GUESSED and getattr(m, f)}
     if confirm:
+        own = book.author
         book.override(Metadata(**confirm), cand.provider)
+        _own_author_first(book, own)
     book.absorb(Metadata(year=m.year, isbn=m.isbn, publisher=m.publisher, description=m.description,
                          cover_url=m.cover_url, language=m.language), cand.provider)
     book.doubt = ""

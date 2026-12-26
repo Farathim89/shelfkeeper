@@ -81,6 +81,8 @@ def test_parts_of_different_quality_join_at_the_best_one(monkeypatch):
     files = [Path(n) for n in rates]
     assert m4b._mixed_rate(files) == ["-ar", "22050"] and m4b.pick_bitrate(files) == "32k"
     assert m4b._mixed_rate(files[:1]) == []  # all alike: ffmpeg keeps it
+    rates.update({f"{n}.mp3": (44100, 48000) for n in range(1, 20)} | {"20.mp3": (44100, 128000)})
+    assert m4b.pick_bitrate([Path(n) for n in rates]) == "48k"  # Polgara: one odd part of 20
 
 
 def test_chapter_names_from_wrong_or_empty_title_tags(tmp_path):
@@ -94,5 +96,15 @@ def test_chapter_names_from_wrong_or_empty_title_tags(tmp_path):
     assert names("a", ["07 of 11", "01 of 11", "02 of 11", "10 of 11"]) == counted  # numbered wrong
     assert names("b", ["Malloreon 5"] * 4, "{n:02} Malloreon 5") == counted
     assert names("c", ["Domes of Fire"] * 4, "Eddings,_David_-_Domes_of_Fire_-_{n:02}_of_12") == counted
+    assert names("f", ["01", "02", "03", "04"], "David Eddings - Belgarath {n:02}#04") == counted
     assert names("d", ["Prologue", "The Inn", "The Road", "Epilogue"]) == ["Prologue", "The Inn", "The Road", "Epilogue"]
     assert m4b._in_order(["Chapter 3", "Chapter 4", "Chapter 7"]) == ["Chapter 3", "Chapter 4", "Chapter 7"]
+
+
+def test_the_author_of_your_folder_stays_first():
+    for apply in (online.apply_fill, online.apply_candidate):
+        b = Book(BookType.AUDIO, [Path("x.mp3")], Path("."))
+        b.meta = Metadata(title="Polgara the Sorceress", authors=["David Eddings"])
+        b.sources = {"title": "tags", "authors": "folder"}
+        apply(b, Candidate(Metadata(title="Polgara the Sorceress", authors=["Leigh Eddings", "David Eddings"]), "itunes"))
+        assert b.meta.authors == ["David Eddings", "Leigh Eddings"]

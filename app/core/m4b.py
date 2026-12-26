@@ -33,7 +33,7 @@ from .text import natural_key
 log = logging.getLogger(__name__)
 AUDNEXUS = "https://api.audnex.us/books/{asin}/chapters"
 MATCH_TOLERANCE = 0.015  # Audible's runtime may differ this much from the files (1.5 %)
-_NUMBER_ONLY_RE = re.compile(r"^\W*(?:chapter|track|part|kapitel|ch\.?)?\W*(\d+)\W*$", re.I)
+_NUMBER_ONLY_RE = re.compile(r"^\W*(?:chapter|track|part|kapitel|ch\.?)?\W*(\d+)(?:\s*(?:of|#|/)\s*\d+)?\W*$", re.I)  # '01#19'
 _LEADING_TRACK_RE = re.compile(r"^\s*(?:track\s*)?\d{1,4}\s*(?:[-–—._:)]\s*|\s+(?=\D))", re.I)
 _BRACKET_NUMBER_RE = re.compile(r"\s*[\(\[]\s*\d{1,4}\s*(?:of\s*\d+)?\s*[\)\]]\s*$", re.I)
 
@@ -448,8 +448,10 @@ def _mixed_rate(files: list[Path]) -> list[str]:
 
 def pick_bitrate(files: list[Path]) -> str:
     """The source's bitrate (AAC sounds at least as good as mp3 at the same rate), 32k..128k. Parts of different
-    quality (16 and 32 kbps in one book): the best one's."""
-    kbps = max((_info(f, "bitrate") for f in files), default=0) // 1000
+    quality (16 and 32 kbps in one book): the better ones', when they are a quarter of the book or more - one
+    128 kbps part among 48s would only make the file twice as big."""
+    rates = sorted(_info(f, "bitrate") for f in files)
+    kbps = rates[len(rates) * 3 // 4] // 1000 if rates else 0
     if not kbps:
         return "64k"
     return f"{next((s for s in (32, 48, 64, 96, 128) if kbps <= s + 4), 128)}k"
