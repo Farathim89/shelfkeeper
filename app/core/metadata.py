@@ -7,7 +7,7 @@ from pathlib import Path
 from ..readers.audio import read_audiobook
 from ..readers.comic import read_comic
 from ..readers.ebook import read_ebook
-from ..readers.names import (split_people, context_from_dirs, parse_name, parse_volume,
+from ..readers.names import (split_people, context_from_dirs, number_off_title, parse_name, parse_volume,
                              split_series_from_title)
 from ..readers.sidecar import read_sidecars
 from .models import Book, BookType, Metadata, Status
@@ -36,6 +36,14 @@ def read_local(book: Book, abs_json: bool = True) -> None:
     _narrator_from_braces(book)
     book.absorb(_embedded(book), "tags")
     guess, dirs = _name_guess(book)
+    if book.type is not BookType.COMIC and book.sources.get("title") == "tags" \
+            and (hit := number_off_title(book.meta.title, guess)) \
+            and book.meta.series_index in (None, hit[1]):
+        # the album is '01 - The Eye of the World': no shop knows that title, and no folder should be named so
+        book.meta.title = hit[0]
+        if book.meta.series_index is None:
+            book.meta.series_index = hit[1]
+            book.sources["series_index"] = "tags"
     book.absorb(guess, "filename")
     book.absorb(context_from_dirs(dirs, book.type, book.meta), "folder")
     _tidy(book)
@@ -59,6 +67,7 @@ def edit_book(book: Book, **values) -> None:
             setattr(book.meta, name, value)
             book.sources[name] = "manual"
     book.doubt = ""  # the user has looked at it
+    book.big_gap = False
     update_status(book)
 
 
@@ -486,7 +495,8 @@ def _same_series(a: str, b: str) -> bool:
 
 def _status(book: Book) -> Status:
     m = book.meta
-    book.notes = [n for n in book.notes if not n.startswith(("no ", "guessed", "manga or comic")) and n != book.doubt]
+    book.notes = [n for n in book.notes if not n.startswith(("no ", "guessed", "manga or comic", "seems to be missing"))
+                  and n != book.doubt]
     if not m.title:
         book.notes.append("no title")
         return Status.UNKNOWN
@@ -501,6 +511,9 @@ def _status(book: Book) -> Status:
     if book.doubt:
         book.notes.append(book.doubt)
         status = Status.CHECK
+    if book.gap:
+        book.notes.append(book.gap)
+        status = Status.CHECK if book.big_gap else status
     if book.type is BookType.COMIC and not book.kind_known:
         book.notes.append("manga or comic? - Look up online (AniList) decides")
         status = Status.CHECK

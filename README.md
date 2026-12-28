@@ -29,6 +29,8 @@ Sorted\Books\Light Novels\...   Sorted\Books\EBooks\...   Sorted\Books\Comics\..
   library folders are protected (the app never writes there).
 - **Knows the difference** between manga, comics, light novels and ebooks, keeps a series under one author,
   handles spin-offs, "Part N Volume M" numbering, romanised name spellings and more.
+- **Warns about missing pieces** - compares an audiobook's parts with Audible's own chapters and says where
+  minutes are missing ("about 39 min before Chapter 1"); big gaps wait for you instead of being sorted.
 - **Audio tools** - MP3 → one chaptered M4B (chapter names from Audible or snapped to silences), fixes
   xHE-AAC files Audiobookshelf can't play (Windows' own decoder).
 - **Covers** - picks the best one (English edition first, bigger beats thumbnails), can improve covers of

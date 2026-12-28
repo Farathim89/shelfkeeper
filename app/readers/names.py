@@ -128,6 +128,24 @@ def words_to_numbers(title: str) -> str:
     return _WORD_VOLUME_RE.sub(lambda m: f"{m.group(1)} {_NUMBER_WORDS[m.group(2).lower()]}", title)
 
 
+_COUNTED_TITLE_RE = re.compile(r"(?i)^(?P<word>book|bk\.?|vol(?:ume)?\.?|bok|band|buch)?\s*#?(?P<n>\d{1,3}(?:\.\d+)?)"
+                               r"\s*(?:\s[-–—]\s|[:.]\s)\s*(?P<title>\S.*)$")
+
+
+def number_off_title(title: str | None, name: Metadata | None = None) -> tuple[str, float] | None:
+    """'01 - The Eye of the World', 'Book Seven: A Crown of Swords' -> the title and the number in front of it.
+    Only when it surely counts: 'Book' before it, a leading zero, or the folder's name says the same. '1984 - ...'
+    or '10 - A Memoir' may be a title."""
+    m = _COUNTED_TITLE_RE.match(words_to_numbers(title or ""))
+    if not m:
+        return None
+    n, rest = float(m.group("n")), m.group("title").strip()
+    same = bool(name and name.series_index == n and same_text(name.title, rest))
+    if not (m.group("word") or same or re.match(r"0\d", m.group("n"))) or not re.search(r"[^\W\d]", rest):
+        return None
+    return rest, n
+
+
 def parse_volume(title: str, trailing_number: bool = False) -> tuple[str, float] | None:
     title = words_to_numbers(title)
     patterns = _VOLUME_PATTERNS + ([_TRAILING_NUMBER_RE] if trailing_number else [])

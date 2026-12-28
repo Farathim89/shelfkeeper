@@ -1569,9 +1569,15 @@ class MainWindow(QMainWindow):
             for b in books:  # newly sure books get ticked
                 if self.model.state(b) in ("ready", "review"):
                     self.model.checked.add(b)
+            short = [b for b in books if b.big_gap and b in self.model.checked]
+            self.model.checked -= set(short)  # a piece is missing: yours to decide
             self.model.refresh()
             self._update_counts()
             self._show_current()
+            if short:
+                self.statusBar().showMessage("Incomplete, so unticked: " + "; ".join(
+                    f"{b.meta.title} ({b.gap.split('): ', 1)[-1]})" for b in short[:3])
+                    + (f" and {len(short) - 3} more" if len(short) > 3 else ""), 60_000)
             if then:
                 then()
 
@@ -1591,7 +1597,7 @@ class MainWindow(QMainWindow):
             self.model.set_checked(changed, False)
             self.model.refresh()
             self._update_counts()
-            names = "\n".join(f"• {b.meta.title or b.main_file.name}: {self.model.state(b)}" for b in changed[:15])
+            names = "\n".join(f"• {b.meta.title or b.main_file.name}: {b.gap or self.model.state(b)}" for b in changed[:15])
             if QMessageBox.question(self, "Sort", f"Looked them up online first. {len(changed)} are not sure any more "
                                     f"and were unticked - have a look at them:\n\n{names}\n\nSort the rest now?"
                                     ) != QMessageBox.Yes:

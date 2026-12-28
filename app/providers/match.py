@@ -45,9 +45,21 @@ def _ratio(a: str, b: str) -> float:
     return 1.0 if a == b else SequenceMatcher(None, a, b).ratio()
 
 
+_ARTICLE_RE = re.compile(r"(?i)^\s*(?:the|an?)\s+(?=\S)")
+
+
+def only_article_differs(a: str | None, b: str | None) -> bool:
+    """'The Path of Daggers' / 'Path of Daggers'. Two words at least: 'The Stand' is not 'Stand'."""
+    x, y = _ARTICLE_RE.sub("", a or ""), _ARTICLE_RE.sub("", b or "")
+    return bool(fold(x)) and fold(x) == fold(y) and fold(a) != fold(b) and len(x.split()) > 1 \
+        and bool(_ARTICLE_RE.match(a or "")) != bool(_ARTICLE_RE.match(b or ""))
+
+
 def title_score(want: str | None, cand: Candidate) -> float:
     w, title = norm_title(want), cand.meta.title or ""
     scores = [_ratio(w, norm_title(title))]
+    if only_article_differs(want, title):
+        scores.append(AUTO_TITLE)
     if subtitle := getattr(cand.meta, "subtitle", None):
         # our tag 'All the Dust That Falls Two: An Isekai LitRPG Adventure' = the shop's title + subtitle
         scores.append(_ratio(w, norm_title(f"{title}: {subtitle}")))

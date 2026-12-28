@@ -89,6 +89,8 @@ class Book:
     light_novel: bool = False  # AniList knows it as a NOVEL, or the title says so
     candidates: list = field(default_factory=list)  # online matches (providers.Candidate), best first
     credits: list[str] = field(default_factory=list)  # names marked illustrator/translator in its files
+    gap: str = ""  # a piece of the recording seems to be missing (keeps the book on "check" when it's a big one)
+    big_gap: bool = False
     doubt: str = ""  # an online source disagrees with our metadata (keeps the book on "check")
     ai: dict = field(default_factory=dict)  # the AI's last answer for this book (see core.ai)
 

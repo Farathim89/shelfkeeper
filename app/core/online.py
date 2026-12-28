@@ -14,7 +14,7 @@ from ..providers import Candidate
 from ..providers.anilist import AniList
 from ..providers.audible import Audible
 from ..providers.http import Cache, Http
-from ..providers.match import AUTO_TITLE, norm_language, rank, title_score
+from ..providers.match import AUTO_TITLE, norm_language, only_article_differs, rank, title_score
 from ..providers.fandom import Fandom, parse_wiki_list
 from ..providers.googlebooks import GoogleBooks
 from ..providers.itunes import ITunes
@@ -45,6 +45,33 @@ def book_length(book: Book) -> float:
     """Total seconds of an audiobook (0 when unknown)."""
     from .m4b import duration  # noqa: PLC0415 - mutagen-only helper, avoids a cycle at import time
     return sum(duration(f) for f in book.files)
+
+
+def _reader_of_the_neighbours(books: list[Book]) -> None:
+    """The Shadow Rising by Michael Kramer & Kate Reading and by Rosamund Pike are both 41.2 h on Audible. When
+    the length can't tell, it's the one who reads the other volumes in the same folder."""
+    from .consistency import series_key  # noqa: PLC0415
+    groups: dict[tuple, list[Book]] = {}
+    for b in books:
+        if b.type is BookType.AUDIO and b.folder is not None and b.meta.series and b.sources.get("asin") == "audible":
+            groups.setdefault((b.folder.parent, series_key(b.meta.series)), []).append(b)
+    readers = lambda names: frozenset(fold(n) for n in names)  # noqa: E731
+    for vols in groups.values():
+        rivals = {id(b): [c for c in b.candidates if c.provider == "audible" and c.confident and c.meta.narrators
+                          and fold(c.meta.title or "") == fold(b.meta.title or "")
+                          and c.meta.series_index == b.meta.series_index] for b in vols}
+        clear = {readers(b.meta.narrators) for b in vols
+                 if b.meta.narrators and len({readers(c.meta.narrators) for c in rivals[id(b)]}) < 2}
+        if len(clear) != 1 or sum(len({readers(c.meta.narrators) for c in rivals[id(b)]}) < 2 for b in vols) < 2:
+            continue
+        theirs = next(iter(clear))
+        for b in vols:
+            if readers(b.meta.narrators) == theirs or b.sources.get("narrators") != "audible":
+                continue
+            if c := next((c for c in rivals[id(b)] if readers(c.meta.narrators) == theirs), None):
+                b.notes.append(f"read by {', '.join(c.meta.narrators[:2])} like its other volumes "
+                               f"(Audible has another recording of the same length)")
+                apply_candidate(b, c)
 
 
 def _one_reader_per_release(books: list[Book]) -> None:
@@ -231,6 +258,7 @@ class OnlineLookup:
         self.manga_root = (folders.books_sorted / folders.manga_dir) if folders.split_books else None
         self.covers_http = Http(cache, min_interval=0.3)  # Google Books by ISBN, for bigger covers
         self.covers_enabled = folders.use_google_books or folders.use_openlibrary
+        self.chapters_http = Http(cache, min_interval=0.2)
         self.audible = Audible(Http(cache, min_interval=0.3), folders.audible_region)
         self.anilist = AniList(Http(cache, min_interval=0.8))  # AniList allows ~90 requests/minute
         self.storytel = (Storytel(Http(cache, min_interval=0.5), folders.storytel_locale)
@@ -276,6 +304,9 @@ class OnlineLookup:
         own_titles = {id(b): b.meta.title for b in books}
         own_singles = {fold(a) for b in books for a in b.meta.authors if " " not in a.strip()}  # 'zaifyr'
         for b in books:
+            if b.gap:  # looked at again below
+                b.gap, b.big_gap = "", False
+                update_status(b)
             if b not in todo:
                 b.looked_up = True  # nothing to ask for this one
         for i, book in enumerate(todo, 1):
@@ -295,6 +326,7 @@ class OnlineLookup:
                 self.check_cover(book)
             if on_progress:
                 on_progress(i, len(todo), book)
+        _reader_of_the_neighbours(books)
         self._kind_from_author(books, self.manga_authors_in_library)
         _drop_credited(books)
         _latin_author_names(books)
@@ -326,6 +358,38 @@ class OnlineLookup:
                 latin = [a for a in b.meta.authors if not _CJK_NAME_RE.search(a)]
                 if latin and len(latin) < len(b.meta.authors) and b.sources.get("authors") != "manual":
                     b.meta.authors = latin
+        for b in books:  # last: a missing piece is nothing the AI could answer
+            if b.type is BookType.AUDIO and not cancelled():
+                self.check_missing(b)
+
+    def check_missing(self, book: Book) -> None:
+        """'About 39 min before Chapter 1' - Crossroads of Twilight without one file of its prologue. Compares the
+        parts (or the chapters inside an m4b) with Audible's; without an ASIN, with longer recordings of this book."""
+        from .m4b import audible_chapters, audio_files_in_order, chapters_in, duration  # noqa: PLC0415
+        from .parts import CHECK_SECONDS, gap_note, match_parts, missing_parts  # noqa: PLC0415
+        m, ours = book.meta, book_length(book)
+        asins = [m.asin] if m.asin else []
+        if not asins and m.title:
+            names = {name_key(a) for a in m.authors}
+            asins = [c.meta.asin for c in book.candidates or [] if c.provider == "audible" and c.meta.asin
+                     and c.length > ours and title_score(m.title, c) >= AUTO_TITLE
+                     and names & {name_key(a) for a in c.meta.authors}
+                     and (None in (m.series_index, c.meta.series_index) or m.series_index == c.meta.series_index)][:2]
+        gaps = []
+        if asins and ours:
+            if len(book.files) == 1:
+                lengths = [c.end - c.start for c in chapters_in(book.files[0])]
+            else:
+                lengths = [duration(f) for f in audio_files_in_order(book)]
+            for asin in asins if len(lengths) > 1 else []:
+                found = audible_chapters(self.chapters_http, asin)
+                if found and match_parts(lengths, found[0]):
+                    gaps = missing_parts(lengths, found[0])
+                    break
+        note, big = gap_note(gaps), any(g.seconds >= CHECK_SECONDS for g in gaps)
+        if (note, big) != (book.gap, book.big_gap):
+            book.gap, book.big_gap = note, big
+            update_status(book)
 
     @property
     def manga_authors_in_library(self) -> set[str]:
@@ -903,11 +967,13 @@ def apply_candidate(book: Book, cand: Candidate) -> None:
         apply_anilist(book, cand)
         return
     had_volume = bool(_VOLUME_MARK_RE.search(book.meta.title or "")) and not _numbers_the_series(book, cand)
-    own_subtitle = book.meta.subtitle
+    own_subtitle, own_title = book.meta.subtitle, book.meta.title
     own = book.author if book.sources.get("authors") in GUESSED else None  # the folder says it
     book.override(cand.meta, cand.provider)
     _own_author_first(book, own)
     m = book.meta
+    if only_article_differs(own_title, m.title) and len(own_title) > len(m.title):
+        m.title = own_title  # Audible forgot the 'The' of 'The Path of Daggers'
     if own_subtitle:
         # Audible's 'Legend of the Galactic Heroes, Vol. 3' carries volume 1's subtitle 'Dawn': the book's
         # own subtitle ('Endurance') stays; the shop's only fills an empty one

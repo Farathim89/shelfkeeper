@@ -28,6 +28,7 @@ from ..providers.http import Http
 from .tools import find_tool
 from ..readers.audio import read_tags
 from .models import Book
+from .parts import match_parts
 from .text import natural_key
 
 log = logging.getLogger(__name__)
@@ -89,6 +90,9 @@ def episode_chapters(files: list[Path], durations: list[float]) -> list[Chapter]
     return chapters
 
 
+_NAMED_CHAPTER_RE = re.compile(r"^Chapter \d+: \S.*[^\W\d]")
+
+
 def chapters_from_files(files: list[Path], durations: list[float]) -> list[Chapter]:
     if episodes := episode_chapters(files, durations):
         return episodes
@@ -98,7 +102,8 @@ def chapters_from_files(files: list[Path], durations: list[float]) -> list[Chapt
         names.append(title if title and not _NUMBER_ONLY_RE.match(title) else f.stem)
     if len(files) > 1 and len(set(names)) == 1:
         names = [f.stem for f in files]  # every part is called 'Malloreon 1' or 'Domes of Fire': the book, no chapter
-    names = _in_order(tidy_chapter_names(names))
+    if not all(_NAMED_CHAPTER_RE.match(n) for n in names):  # 'Chapter 1: Seeds of Shadow' is a fine name
+        names = _in_order(tidy_chapter_names(names))
     chapters, t = [], 0.0
     for name, d in zip(names, durations):
         chapters.append(Chapter(t, t + d, name))
@@ -400,6 +405,14 @@ def plan_chapters(book: Book, files: list[Path], http: Http | None,
     total = sum(durations)
     if http and book.meta.asin and total and (found := audible_chapters(http, book.meta.asin)):
         chapters, runtime = found
+        if pairs := match_parts(durations, chapters):
+            # the parts are the chapters: they start exactly where the files do. Audible's list stretched over a
+            # recording without its author interview would be minutes off at the end
+            own = chapters_from_files(files, durations)
+            for i, j in pairs:
+                if _GENERIC_CHAPTER_RE.match(own[i].title) and not _GENERIC_CHAPTER_RE.match(chapters[j].title):
+                    own[i].title = chapters[j].title
+            return own, "files", total
         diff = abs(runtime - total) / total
         if diff <= MATCH_TOLERANCE:
             return _scaled(chapters, runtime, total), "audible", total
@@ -689,4 +702,39 @@ def reencode_aac(src: Path, out: Path, cancelled: Callable[[], bool] = lambda: F
 
 
 def audio_files_in_order(book: Book) -> list[Path]:
-    return sorted(book.files, key=lambda f: natural_key(str(f.relative_to(book.folder) if book.folder else f.name)))
+    files = sorted(book.files, key=lambda f: natural_key(str(f.relative_to(book.folder) if book.folder else f.name)))
+    return reading_order(files)
+
+
+_OWN_NUMBER_RE = re.compile(r"^\W*(\d{1,4})(?!\d)")
+_CHAPTER_NUMBER_RE = re.compile(r"(?i)\b(?:chapter|kapitel)[\s_]*0*(\d{1,3})(?!\d)")
+_FRONT_RE = re.compile(r"(?i)\b(?:prologue?|opening credits|foreword|preface|introduction|dedication|epigraph|"
+                       r"förord|inledning)\b")
+_BACK_RE = re.compile(r"(?i)\b(?:epilogue?|afterword|end credits|closing credits|acknowledge?ments|appendix|glossary|"
+                      r"about the author|efterord)\b")
+
+
+def reading_order(files: list[Path]) -> list[Path]:
+    """'Chapter 01 ... Chapter 41, Prologue' sorts the prologue last, and '03 Chapter 11' (numbered wrong) lands
+    after chapter 2. When every name says which chapter it is and none is missing, that's the order; names that
+    count themselves without a gap or a double keep theirs, and so does everything else."""
+    if len(files) < 3 or len({f.parent for f in files}) > 1:
+        return files
+    names = [f.stem.replace("_", " ") for f in files]
+    own = [_OWN_NUMBER_RE.match(n) for n in names]
+    if all(own) and len({int(m.group(1)) for m in own}) == len(files):
+        return files
+    keys = []
+    for n in names:
+        if m := _CHAPTER_NUMBER_RE.search(n):
+            keys.append((1, int(m.group(1))))
+        elif _FRONT_RE.search(n):
+            keys.append((0, 0))
+        elif _BACK_RE.search(n):
+            keys.append((2, 0))
+        else:
+            return files  # 'Interlude', 'Part Two': where it belongs, only the names' order can say
+    numbers = sorted(k[1] for k in keys if k[0] == 1)
+    if len(numbers) < 2 or numbers != list(range(numbers[0], numbers[0] + len(numbers))) or numbers[0] > 1:
+        return files
+    return [f for _, _, f in sorted(zip(keys, range(len(files)), files), key=lambda x: x[:2])]
