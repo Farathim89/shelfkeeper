@@ -56,11 +56,15 @@ def missing_parts(durations: list[float], chapters: list) -> list[Gap]:
     if not pairs:
         return []
     gaps = []
+    titles = [c.title.strip().casefold() for c in chapters]
+    twice = {j for j, t in enumerate(titles) if re.match(r"chapter \d+\W+\w", t) and t in titles[j + 1:]}
     ends = [(-1, -1), *pairs, (len(durations), len(chapters))]
     for (i0, j0), (i1, j1) in zip(ends, ends[1:]):
         last = all(_EXTRA_RE.search(c.title) for c in chapters[j1:])  # only 'End Credits' may follow
-        theirs = [c for c in chapters[j0 + 1:j1]  # 'Opening Credits' of 149 min (with the prologue) is no jingle
-                  if not (_EXTRA_RE.search(c.title) and (last or c.end - c.start < 1200))]
+        theirs = [c for j, c in enumerate(chapters[j0 + 1:j1], j0 + 1)
+                  if j not in twice  # Audible's 'Ishura 5' has chapters 18 and 19 two times: the second one counts
+                  # 'Opening Credits' of 149 min (with the prologue) is no jingle
+                  and not (_EXTRA_RE.search(c.title) and (last or c.end - c.start < 1200))]
         ours = durations[i0 + 1:i1]
         short = sum(c.end - c.start for c in theirs) - sum(ours)
         if short < (TAIL_SECONDS if last else GAP_SECONDS):
@@ -78,6 +82,13 @@ def missing_parts(durations: list[float], chapters: list) -> list[Gap]:
     if sum(g.seconds for g in gaps) > chapters[-1].end - sum(durations) + GAP_SECONDS:
         return []  # the whole book is as long as Audible's: a chapter only sits in another part
     return gaps
+
+
+def marks_note(chapters: list, total: float) -> str:
+    """'Konosuba 3': the list lacks one chapter, so it ends 47 min before the book does and every mark after the
+    hole is too early."""
+    left = total - chapters[-1].end if len(chapters) > 1 else 0
+    return f"its chapter marks look wrong: they end {round(left / 60)} min before the book does" if left > GAP_SECONDS else ""
 
 
 def gap_note(gaps: list[Gap]) -> str:

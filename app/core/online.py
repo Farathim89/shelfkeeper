@@ -366,7 +366,7 @@ class OnlineLookup:
         """'About 39 min before Chapter 1' - Crossroads of Twilight without one file of its prologue. Compares the
         parts (or the chapters inside an m4b) with Audible's; without an ASIN, with longer recordings of this book."""
         from .m4b import audible_chapters, audio_files_in_order, chapters_in, duration  # noqa: PLC0415
-        from .parts import CHECK_SECONDS, gap_note, match_parts, missing_parts  # noqa: PLC0415
+        from .parts import CHECK_SECONDS, gap_note, marks_note, match_parts, missing_parts  # noqa: PLC0415
         m, ours = book.meta, book_length(book)
         asins = [m.asin] if m.asin else []
         if not asins and m.title:
@@ -375,10 +375,12 @@ class OnlineLookup:
                      and c.length > ours and title_score(m.title, c) >= AUTO_TITLE
                      and names & {name_key(a) for a in c.meta.authors}
                      and (None in (m.series_index, c.meta.series_index) or m.series_index == c.meta.series_index)][:2]
-        gaps = []
-        if asins and ours:
+        gaps, wrong_marks = [], ""
+        if ours and (asins or len(book.files) == 1):
             if len(book.files) == 1:
-                lengths = [c.end - c.start for c in chapters_in(book.files[0])]
+                own = chapters_in(book.files[0])
+                wrong_marks = marks_note(own, ours)
+                lengths = [c.end - c.start for c in own] if not wrong_marks else []
             else:
                 lengths = [duration(f) for f in audio_files_in_order(book)]
             for asin in asins if len(lengths) > 1 else []:
@@ -386,7 +388,7 @@ class OnlineLookup:
                 if found and match_parts(lengths, found[0]):
                     gaps = missing_parts(lengths, found[0])
                     break
-        note, big = gap_note(gaps), any(g.seconds >= CHECK_SECONDS for g in gaps)
+        note, big = gap_note(gaps) or wrong_marks, any(g.seconds >= CHECK_SECONDS for g in gaps)
         if (note, big) != (book.gap, book.big_gap):
             book.gap, book.big_gap = note, big
             update_status(book)

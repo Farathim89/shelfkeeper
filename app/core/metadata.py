@@ -495,7 +495,7 @@ def _same_series(a: str, b: str) -> bool:
 
 def _status(book: Book) -> Status:
     m = book.meta
-    book.notes = [n for n in book.notes if not n.startswith(("no ", "guessed", "manga or comic", "seems to be missing"))
+    book.notes = [n for n in book.notes if not n.startswith(("no ", "guessed", "manga or comic", "seems to be missing", "its chapter marks"))
                   and n != book.doubt]
     if not m.title:
         book.notes.append("no title")

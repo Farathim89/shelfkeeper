@@ -51,6 +51,30 @@ def test_a_chapter_that_sits_in_another_part_is_not_missing():
     assert missing_parts([ours[0] + ours[3], *ours[1:3], *ours[4:]], _list(*CHAPTERS)) == []
 
 
+def test_chapters_audible_has_twice_are_not_missing():
+    """Ishura 5: 'Chapter 18' and 'Chapter 19', then both again - our file has them once, complete."""
+    ours = [m * 60 for _, m in CHAPTERS]
+    full = _list(*CHAPTERS, ("Chapter 18: The Eighth Match", 29.2), ("Chapter 19: The Bird", 38.1),
+                 ("Chapter 18: The Eighth Match", 40.3), ("To all gathered..", 45.7), ("Chapter 19: The Bird", 15.1))
+    assert missing_parts([*ours, 86.0 * 60, 15.1 * 60], full) == []
+    assert [str(g) for g in missing_parts([*ours, 15.1 * 60], full)] == [
+        "about 86 min - “Chapter 18: The Eighth Match”, “To all gathered..”"]
+
+
+def test_marks_that_end_before_the_book_are_wrong_not_missing(monkeypatch):
+    book = _book(1)
+    ours = _list(*CHAPTERS[:5], CHAPTERS[6])  # one chapter forgotten: the list is 30.6 min too short
+    total = sum(m for _, m in CHAPTERS) * 60
+    monkeypatch.setattr(m4b, "duration", lambda f: total)
+    monkeypatch.setattr(m4b, "chapters_in", lambda f: ours)
+    monkeypatch.setattr(m4b, "audible_chapters", lambda http, asin: (_list(*CHAPTERS), total))
+    lookup = OnlineLookup.__new__(OnlineLookup)
+    lookup.chapters_http = None
+    lookup.check_missing(book)
+    assert book.gap == "its chapter marks look wrong: they end 31 min before the book does"
+    assert book.status is Status.READY and book.gap in book.notes
+
+
 def test_a_preview_of_the_next_book_is_not_missing():
     full = _list(*CHAPTERS, ("The Story Continues in Unbound", 32.0))
     assert missing_parts([m * 60 for _, m in CHAPTERS], full) == []
