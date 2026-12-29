@@ -103,9 +103,9 @@ def download_model(on_progress: Callable[[int, int], None] | None = None,
     return target
 
 
-def transcribe(ffmpeg: str, audio: Path, seconds: int = OPENING, from_end: bool = False) -> str:
-    """The words spoken in the first (or last) seconds of a file; '' when it can't be read."""
-    where = ["-sseof", f"-{seconds}"] if from_end else ["-t", str(seconds)]
+def transcribe(ffmpeg: str, audio: Path, seconds: int = OPENING, from_end: bool = False, start: float = 0) -> str:
+    """The words spoken in the first seconds of a file (or the last, or from `start` on); '' when it can't be read."""
+    where = ["-sseof", f"-{seconds}"] if from_end else [*(["-ss", f"{start:.2f}"] if start else []), "-t", str(seconds)]
     # run inside SPEECH_DIR: a filter option can't hold 'C:\\...' without layers of escaping
     cmd = [ffmpeg, "-v", "error", "-nostdin", *where, "-i", str(Path(audio).absolute()), "-map", "0:a:0", "-af",
            f"aresample=16000,whisper=model={MODEL}:language=en:queue=20:use_gpu=false:destination=-:format=text",
@@ -138,7 +138,7 @@ def _alike(a: str, b: str) -> float:
     return SequenceMatcher(None, fold(a).replace(" ", ""), fold(b).replace(" ", "")).ratio()
 
 
-def _sound(name: str) -> str:
+def sound(name: str) -> str:
     """The consonants, roughly as they sound: 'Aaron Reiman' and 'Erin Rieman' are both 'rnrmn'."""
     s = re.sub(r"[^a-z]", "", fold(name)).replace("ph", "f").replace("ck", "k")
     s = re.sub(r"[aeiouyh]", "", s.translate(str.maketrans("cqzw", "kksv")))
@@ -151,7 +151,7 @@ def spelled(name: str, known: Iterable[str]) -> str | None:
     for k in known:
         if fold(k) == fold(name):
             return k
-    same = [k for k in known if len(_sound(k)) >= 3 and _sound(k) == _sound(name) and _alike(name, k) >= 0.6]
+    same = [k for k in known if len(sound(k)) >= 3 and sound(k) == sound(name) and _alike(name, k) >= 0.6]
     if len(same) == 1:
         return same[0]
     near = sorted(((_alike(name, k), k) for k in known), reverse=True)[:2]

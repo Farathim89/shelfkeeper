@@ -25,6 +25,8 @@ Sorted\Books\Light Novels\...   Sorted\Books\EBooks\...   Sorted\Books\Comics\..
   everything else waits for you ("Check").
 - **Listens for the narrator** (optional) - when no shop lists one, it hears "narrated by..." in the recording itself,
   on your own PC (English books; needs the full build of ffmpeg 8+ and a 148 MB speech model).
+- **Finds the real chapter starts** - Tools > Check chapter marks spots M4Bs whose marks are off, listens for "Chapter
+  12..." and shows where each chapter really begins before anything is changed (English books; same requirements).
 - **Sorts safely** - copy or move, never overwrites, every run can be undone from History, and your real
   library folders are protected (the app never writes there).
 - **Knows the difference** between manga, comics, light novels and ebooks, keeps a series under one author,

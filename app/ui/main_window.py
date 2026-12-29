@@ -42,7 +42,7 @@ from .detail_panel import DetailPanel
 from ..core.abs_collections import apply_collection_sort, plan_collection_sort
 from ..core.compare import HAVE, HAVE_NOT, apply_compare, libraries_of, plan_compare
 from ..providers.abs import AbsClient
-from .dialogs import DuplicateDialog, EditSortedDialog, HistoryDialog, SettingsDialog
+from .dialogs import ChapterMarksDialog, DuplicateDialog, EditSortedDialog, HistoryDialog, SettingsDialog
 from .help import HelpDialog
 from ..portable import PORTABLE, ui_settings
 from .columns import smooth_scrolling
@@ -862,24 +862,154 @@ class MainWindow(QMainWindow):
 
     def _speech_ready(self) -> None:
         """'Listen for the narrator' was just saved: its speech model, and an ffmpeg that can listen."""
+        if self.folders.listen_narrators:
+            self._can_listen("Listen for the narrator", "Look up online listens for missing narrators.")
+
+    def _can_listen(self, title: str, ready: str) -> bool:
+        """True when speech recognition is there; otherwise say what's missing, or offer to download the model."""
         from ..core import listen  # noqa: PLC0415
-        if not self.folders.listen_narrators:
-            return
         if not listen.can_listen(m4b.ffmpeg()):
             QMessageBox.information(
-                self, "Listen for the narrator", "Your ffmpeg can't recognise speech, so narrators won't be listened for "
-                "yet.\n\nIt takes the full build of ffmpeg 8 or newer: gyan.dev/ffmpeg/builds, or in a terminal:\n"
+                self, title, "Your ffmpeg can't recognise speech, so Shelfkeeper can't listen to books yet."
+                "\n\nIt takes the full build of ffmpeg 8 or newer: gyan.dev/ffmpeg/builds, or in a terminal:\n"
                 "winget install Gyan.FFmpeg\n\nAn ffmpeg folder next to Shelfkeeper.exe is used first.")
-            return
-        if listen.model_ready() or QMessageBox.question(
-                self, "Listen for the narrator", f"This needs a speech model ({listen.MODEL}, {listen.MODEL_MB} MB).\n\n"
+            return False
+        if listen.model_ready():
+            return True
+        if QMessageBox.question(
+                self, title, f"This needs a speech model ({listen.MODEL}, {listen.MODEL_MB} MB).\n\n"
                 "Download it now? From whisper.cpp's page on huggingface.co, checked against its published checksum, "
                 f"saved in\n{listen.SPEECH_DIR}") != QMessageBox.Yes:
-            return
+            return False
         self._run(lambda w: listen.download_model(
             lambda done, total: w.report(done // 1_048_576, max(total // 1_048_576, 1), "MB"), w.cancelled),
-            lambda _: self.statusBar().showMessage("Speech model ready - Look up online listens for missing narrators.", 8000),
+            lambda _: self.statusBar().showMessage(f"Speech model ready - {ready}", 8000),
             "Downloading the speech model…")
+        return False
+
+    def check_marks(self) -> None:
+        """Tools: M4Bs whose chapter marks are off - find the real starts by listening, show them, put them in."""
+        if not self._have_ffmpeg() or not self._can_listen("Check chapter marks", "you can check chapter marks now."):
+            return
+        from ..core import marks  # noqa: PLC0415
+        from ..core.library import audio_files_under  # noqa: PLC0415
+        folder = QFileDialog.getExistingDirectory(self, "Check chapter marks - pick a book (or a whole series / author)",
+                                                  str(self.folders.audio_sorted))
+        if not folder:
+            return
+        files = [f for f in audio_files_under([Path(folder)]) if f.suffix.lower() in (".m4b", ".m4a")]
+        if not files:
+            QMessageBox.information(self, "Chapter marks", "No .m4b files in that folder.")
+            return
+        ffmpeg = m4b.ffmpeg()
+
+        def look(w: Worker):
+            odd, without = [], []
+            for i, f in enumerate(files, 1):
+                if w.cancelled():
+                    return None
+                w.report(i, len(files), f.stem)
+                own = m4b.chapters_in(f)
+                if len(own) < 3:
+                    without.append(f)
+                elif why := marks.look_wrong(ffmpeg, f, own, m4b.duration(f)):
+                    odd.append((f, why))
+            return odd, without
+
+        def ask(result) -> None:
+            if result is None:
+                return
+            odd, without = result
+            fine = len(files) - len(odd) - len(without)
+            few = f"\n\n{len(without)} have fewer than 3 chapters - nothing to compare." if without else ""
+            if odd:
+                lines = "\n".join(f"• {f.stem}: {why}" for f, why in odd[:15]) + ("\n…" if len(odd) > 15 else "")
+                if QMessageBox.question(
+                        self, "Chapter marks", f"{len(odd)} of {len(files)} book(s) look wrong:\n\n{lines}{few}\n\nListen to "
+                        "them to find the real chapter starts? Takes about 1-10 minutes per book. Nothing is changed "
+                        "yet - you see the result first.") == QMessageBox.Yes:
+                    self._listen_for_marks([f for f, _ in odd])
+            elif fine and len(files) <= 5:
+                if QMessageBox.question(
+                        self, "Chapter marks", f"The marks of {fine} book(s) are on pauses, so they look fine.{few}\n\nListen "
+                        "anyway, to be sure they are the right pauses? About 1-10 minutes per book; nothing is "
+                        "changed yet.", QMessageBox.Yes | QMessageBox.No, QMessageBox.No) == QMessageBox.Yes:
+                    self._listen_for_marks([f for f in files if f not in without])
+            else:
+                QMessageBox.information(self, "Chapter marks", f"The marks of {fine} book(s) look fine.{few}")
+
+        self._run(look, ask, f"Looking at the chapter marks of {len(files)} book(s)…")
+
+    def _listen_for_marks(self, files: list[Path]) -> None:
+        from ..core import marks  # noqa: PLC0415
+        folders, http, ffmpeg = self.folders, self.lookup.audible.http, m4b.ffmpeg()
+
+        def listen_all(w: Worker):
+            out = []
+            for i, f in enumerate(files, 1):
+                if w.cancelled():
+                    break
+                step = lambda text, i=i, f=f: w.report(i, len(files), f"{f.stem}: {text}")  # noqa: E731
+                step("asking Audible")
+                book = next((b for b in load_books([f.parent]) if f in b.files), None)
+                asin = book.meta.asin if book else None
+                try:
+                    out.append((f, marks.listen_to(ffmpeg, f, m4b.audible_chapters(http, asin) if asin else None,
+                                                   step, w.cancelled)))
+                except OSError as e:
+                    out.append((f, marks.Found(problem=str(e))))
+            return out
+
+        def show(result) -> None:
+            result = [(f, r) for f, r in result if r.problem != "cancelled"]
+            change = [(f, r) for f, r in result if r.moved]
+            others = [f"{f.stem}: {r.problem or 'every chapter starts where its mark is'}" for f, r in result if not r.moved]
+            if not change:
+                if others:
+                    QMessageBox.information(self, "Chapter marks", "Nothing to change:\n\n" + "\n".join(others[:20]))
+                return
+            has_abs = bool(folders.abs_url and folders.abs_api_key)
+            dlg = ChapterMarksDialog(change, others, folders.is_protected, has_abs, self)
+            if dlg.exec() and (chosen := dlg.chosen()):
+                self._put_marks_in(chosen, has_abs and dlg.tell_abs.isChecked())
+
+        self._run(listen_all, show, f"Listening for the chapters of {len(files)} book(s)…")
+
+    def _put_marks_in(self, chosen: list, tell: bool) -> None:
+        folders = self.folders
+
+        def work(w: Worker):
+            done, abs_done, problems, books = 0, 0, [], []
+            with LibraryEditor(folders, "chapters") as ed:
+                for i, (f, found) in enumerate(chosen, 1):
+                    if w.cancelled():
+                        break
+                    w.report(i, len(chosen), f"{f.stem}: writing and checking")
+                    try:
+                        old, chapters = m4b.chapters_in(f), found.chapters(m4b.duration(f))
+                        if not folders.is_protected(f):
+                            ed.set_chapters(f, chapters, w.cancelled)
+                            done += 1
+                        books.append((f, old, chapters))
+                    except OSError as e:
+                        problems.append(f"{f.stem}: {e}")
+            if tell and books:
+                from ..core.abs_chapters import tell_abs  # noqa: PLC0415
+                try:
+                    abs_done, more = tell_abs(folders, AbsClient(folders.abs_url, folders.abs_api_key), books,
+                                              lambda i, n, t: w.report(i, n, f"{t}: Audiobookshelf"))
+                    problems += more
+                except OSError as e:
+                    problems.append(f"Audiobookshelf: {e}")
+            return done, abs_done, problems
+
+        def finished(result) -> None:
+            done, abs_done, problems = result
+            QMessageBox.information(self, "Chapter marks", f"{done} file(s) have their new chapter marks." + (
+                f"\n{abs_done} book(s) updated in Audiobookshelf." if tell else "") + (
+                "\n\nNot done:\n" + "\n".join(problems[:12]) if problems else ""))
+
+        self._run(work, finished, f"Putting the chapter marks into {len(chosen)} book(s)…")
 
     def m4b_in_library(self) -> None:
         if not self._have_ffmpeg():
@@ -1045,6 +1175,9 @@ class MainWindow(QMainWindow):
                 ("Repair damaged audio", "A bad download with damaged audio packets (clicks or skips): "
                  "re-encode it to clean AAC so every player handles it. The few missing milliseconds stay "
                  "missing; the original is kept (undo from History).", "Repair…", self.repair_audio),
+                ("Check chapter marks", "Do the chapters of your M4Bs start where the marks say? Looks at a few marks "
+                 "per book, then listens to the ones that seem wrong and finds the real starts (English). Shows them "
+                 "first.", "Check…", self.check_marks),
                 ("Convert a sorted audiobook to M4B", "One chaptered .m4b from a sorted multi-file audiobook.",
                  "Convert…", self.m4b_in_library),
                 ("Split the Books library", "Sort a Books folder into Manga / Light Novels / EBooks / Comics.",

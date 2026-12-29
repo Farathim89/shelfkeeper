@@ -41,6 +41,13 @@ class AbsClient:
     def set_progress(self, item_id: str, body: dict) -> None:
         self._call("PATCH", f"/me/progress/{item_id}", body)
 
+    def item(self, item_id: str) -> dict:
+        return self._call("GET", f"/items/{item_id}?expanded=1") or {}
+
+    def set_chapters(self, item_id: str, chapters: list[dict]) -> None:
+        """chapters: [{id, start, end, title}] in seconds. Audiobookshelf never reads new ones from a file it knows."""
+        self._call("POST", f"/items/{item_id}/chapters", {"chapters": chapters})
+
     def collections(self) -> list[dict]:
         return (self._call("GET", "/collections") or {}).get("collections") or []
 

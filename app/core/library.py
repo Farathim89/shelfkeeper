@@ -156,6 +156,19 @@ class LibraryEditor:
         self.park_abs_metadata(path.parent)
 
 
+    def set_chapters(self, path: Path, chapters: list[m4b.Chapter], cancelled: Callable[[], bool] = lambda: False) -> None:
+        """Other chapter marks in an m4b: sound, tags and cover stay the same (checked), the original is parked."""
+        if self.folders.is_protected(path):
+            raise PermissionError(f"protected Audiobookshelf folder, not touched: {path}")
+        new = path.with_name(path.stem + ".chapters" + path.suffix)
+        if new.exists():
+            raise FileExistsError(f"already exists: {new}")
+        m4b.new_chapters(path, new, chapters, cancelled)
+        if problem := self.play_test(new, m4b.duration(path)):
+            new.unlink()
+            raise OSError(f"the new file failed the play test ({problem}) - removed it, the original stays")
+        self._swap_in(new, path)
+
     def repair_audio(self, path: Path, cancelled: Callable[[], bool] = lambda: False) -> None:
         """A file with damaged audio packets (a bad download) re-encoded to clean AAC: players don't
         stumble over the broken bits any more (the few missing milliseconds stay missing). The original

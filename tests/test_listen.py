@@ -122,7 +122,8 @@ def test_the_setting_is_saved_and_its_model_offered_once(tmp_path, monkeypatch):
     dlg._save()
     assert folders.listen_narrators
     ran, asked = [], []
-    win = type("W", (), {"folders": folders, "_run": lambda self, *a: ran.append(a[-1])})()
+    win = type("W", (), {"folders": folders, "_run": lambda self, *a: ran.append(a[-1]),
+                        "_can_listen": main_window.MainWindow._can_listen})()
     monkeypatch.setattr(main_window.m4b, "ffmpeg", lambda: "ffmpeg")
     monkeypatch.setattr(QMessageBox, "question", lambda *a, **k: asked.append(a[2]) or QMessageBox.Yes)
     monkeypatch.setattr(QMessageBox, "information", lambda *a, **k: asked.append(a[2]))

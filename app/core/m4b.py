@@ -485,6 +485,52 @@ def rechapter(m4b: Path, out: Path, chapters: list[Chapter], title: str | None, 
     _run_ffmpeg([m4b], out, chapters, title, total, encode=False, cancelled=cancelled)
 
 
+def audio_md5(path: Path, cancelled: Callable[[], bool] = lambda: False) -> str:
+    """A checksum of the sound alone (the packets, not decoded): the same before and after new chapters or tags."""
+    proc = subprocess.Popen([ffmpeg() or "ffmpeg", "-v", "error", "-nostdin", "-i", str(path), "-map", "0:a:0", "-c", "copy",
+                             "-f", "md5", "-"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True,
+                            creationflags=_NO_WINDOW)
+    while True:
+        try:
+            out, _ = proc.communicate(timeout=0.5)
+            break
+        except subprocess.TimeoutExpired:
+            if cancelled():
+                proc.kill()
+                proc.communicate()
+                raise OSError("cancelled") from None
+    if proc.returncode or not out.startswith("MD5="):
+        raise OSError(f"can't read the audio of {path.name}")
+    return out.strip()
+
+
+def new_chapters(src: Path, out: Path, chapters: list[Chapter], cancelled: Callable[[], bool] = lambda: False) -> None:
+    """A copy of an m4b with other chapters, everything else the same - checked: the sound, every tag, the cover
+    and the chapters. An OSError (and no file) when anything differs."""
+    total = duration(src)
+    old = MP4(src)
+    tags = dict(old.tags or {})
+    try:
+        rechapter(src, out, chapters, str((tags.get("\xa9nam") or [src.stem])[0]), total, cancelled)
+        new = MP4(out)
+        if new.tags is None:
+            new.add_tags()
+        new.tags.clear()
+        new.tags.update(tags)
+        new.save()
+        got = chapters_in(out)
+        if len(got) != len(chapters) or any(
+                g.title != c.title.strip() or abs(g.start - c.start) > 0.1 for g, c in zip(got, chapters)):
+            raise OSError("the chapters didn't get into the file as they should")
+        if dict(MP4(out).tags or {}) != tags:
+            raise OSError("the tags or the cover changed")
+        if audio_md5(out, cancelled) != audio_md5(src, cancelled):
+            raise OSError("the audio changed")
+    except BaseException:
+        out.unlink(missing_ok=True)
+        raise
+
+
 def encode_m4b(m4b: Path, out: Path, chapters: list[Chapter], title: str | None, total: float,
                on_progress: Progress | None = None, cancelled: Callable[[], bool] = lambda: False) -> None:
     """Re-encode an m4b to AAC (same bitrate, 32k..128k) with new chapters."""

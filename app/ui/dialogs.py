@@ -10,6 +10,7 @@ from PySide6.QtWidgets import (QButtonGroup, QCheckBox, QComboBox, QDialog, QDia
                                QListWidget, QListWidgetItem, QScrollArea, QStackedWidget,
                                QFormLayout, QGroupBox, QHBoxLayout, QHeaderView, QLabel, QLineEdit, QMessageBox,
                                QPlainTextEdit, QPushButton, QSizePolicy, QSpinBox, QTableWidget, QTableWidgetItem, QTabWidget,
+                               QTreeWidget, QTreeWidgetItem,
                                QVBoxLayout, QWidget)
 
 from ..config import Folders, save_folders
@@ -668,6 +669,79 @@ class DuplicateDialog(QDialog):
         if row >= 0:
             self.keep = self.infos[row].book
             self.accept()
+
+
+def clock(seconds: float) -> str:
+    s = int(round(seconds))
+    return f"{s // 3600}:{s // 60 % 60:02d}:{s % 60:02d}"
+
+
+class ChapterMarksDialog(QDialog):
+    """What listening found: per book the chapters that move, ticked = put in."""
+
+    def __init__(self, found: list, others: list[str], is_protected, has_abs: bool, parent=None):
+        """found: [(file, marks.Found)] with something to move; others: lines about the other books."""
+        super().__init__(parent)
+        self.setWindowTitle("Chapter marks")
+        self.resize(820, 560)
+        layout = QVBoxLayout(self)
+        intro = QLabel("These chapters really start somewhere else. Ticked books get the new marks; the names, the sound, "
+                       "the tags and the cover stay as they are. The old files are kept - undo from History.")
+        intro.setWordWrap(True)
+        layout.addWidget(intro)
+        self.tree = QTreeWidget()
+        self.tree.setHeaderLabels(["Book / chapter", "Now", "Really", "Moves"])
+        self.tree.setAlternatingRowColors(True)
+        self._rows = []
+        locked = False
+        for path, result in found:
+            protected = is_protected(path)
+            locked = locked or protected
+            top = QTreeWidgetItem([path.stem + ("  (protected folder)" if protected else ""), "", "",
+                                   f"{len(result.moved)} of {len(result.marks)}"])
+            top.setToolTip(0, str(path))
+            usable = has_abs or not protected
+            top.setCheckState(0, Qt.Checked if usable else Qt.Unchecked)
+            top.setDisabled(not usable)
+            for m in result.marks:
+                moves = m.new - m.old
+                note = "" if m.heard or not m.new else "  (not heard - a guess, listen to it)" if m.guess else \
+                    "  (not heard - on the pause its neighbours point to)"
+                child = QTreeWidgetItem([m.title + note, clock(m.old), clock(m.new),
+                                         f"{'+' if moves > 0 else '-'}{clock(abs(moves))}" if m in result.moved else ""])
+                top.addChild(child)
+            self.tree.addTopLevelItem(top)
+            self._rows.append((top, path, result))
+        if len(found) == 1:
+            self.tree.expandAll()
+        self.tree.header().setSectionResizeMode(0, QHeaderView.Stretch)
+        self.tree.header().setStretchLastSection(False)
+        layout.addWidget(self.tree, 1)
+        if locked:
+            note = QLabel("Files in a protected folder are never touched: " + (
+                "those books get the new marks in Audiobookshelf only." if has_abs else
+                "set the Audiobookshelf address and API key in Settings > Online to change them there."))
+            note.setWordWrap(True)
+            layout.addWidget(note)
+        if others:
+            layout.addWidget(QLabel(f"{len(others)} other book(s) stay as they are:"))
+            box = QPlainTextEdit("\n".join(others))
+            box.setReadOnly(True)
+            box.setMaximumHeight(110)
+            layout.addWidget(box)
+        self.tell_abs = QCheckBox("Also in Audiobookshelf (it doesn't read new chapters from a file it already knows)")
+        self.tell_abs.setChecked(has_abs)
+        self.tell_abs.setVisible(has_abs)
+        layout.addWidget(self.tell_abs)
+        buttons = QDialogButtonBox(QDialogButtonBox.Cancel)
+        go = buttons.addButton("Put the new marks in", QDialogButtonBox.AcceptRole)
+        go.setObjectName("primary")
+        buttons.accepted.connect(self.accept)
+        buttons.rejected.connect(self.reject)
+        layout.addWidget(buttons)
+
+    def chosen(self) -> list:
+        return [(path, result) for top, path, result in self._rows if top.checkState(0) == Qt.Checked]
 
 
 class HistoryDialog(QDialog):

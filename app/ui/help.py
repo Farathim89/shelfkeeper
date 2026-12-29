@@ -87,6 +87,12 @@ Done folder.</li>
 <li><b>Play test</b> (Settings &gt; Sorting): every audio file the app makes or changes is played through with ffmpeg
 before the original leaves Incoming - <i>Full</i> (the whole file, about 20 s per book) or <i>Quick</i> (start,
 middle, end). A new file that fails is removed and the original is sorted as it is; the result says why.</li>
+<li><b>Tools &gt; Check chapter marks</b>: pick a book, a series or a whole folder. Books whose marks aren't on pauses
+are listened to, on this PC, until the read-out titles (<i>Chapter 12...</i>) are found; you see old and new times
+before anything changes. Only the marks change - sound, names, tags and cover are compared, and History can undo it.
+Books in a protected folder, and books Audiobookshelf already knows, can get the new marks in Audiobookshelf itself
+(its old list is saved in <i>abs-backups</i>; Undo doesn't change Audiobookshelf back). English, and only books that
+read their chapter titles out. Needs the full build of ffmpeg 8 or newer and the 148 MB speech model.</li>
 <li><b>Edit &gt; Mark selected as already sorted</b> (Ctrl+M): hide books your library already has.</li>
 </ul>
 <h3>Your library (the tabs across the top: Sorter · Collection · Authors)</h3>
